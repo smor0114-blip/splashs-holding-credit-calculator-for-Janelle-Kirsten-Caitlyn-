@@ -44,7 +44,6 @@ SCHOOL_HOLIDAY_DATES = dates_from_month_ranges(
 )
 
 DATE_CATEGORY_DATES = {
-    "centre-closed": CENTRE_CLOSED_DATES,
     "school-holiday": SCHOOL_HOLIDAY_DATES,
 }
 
@@ -129,19 +128,21 @@ def is_eligible_lesson_date(day, credit_school_holiday, credit_centre_closed):
     return True
 
 
-def scheduled_lesson_dates(year, month, swim_day):
-    """Return all dates for the student's regular lesson day in a month."""
+def scheduled_lesson_dates(year, month, swim_days):
+    """Return all dates for the student's regular lesson days in a month."""
+    swim_days = set(swim_days)
     return [
         day
         for day in calendar.Calendar(firstweekday=0).itermonthdates(year, month)
         if day.month == month
-        and calendar.day_name[day.weekday()] == swim_day
+        and calendar.day_name[day.weekday()] in swim_days
     ]
 
 
 def calculate_monthly_credits(
     monthly_fee,
     swim_day,
+    second_swim_day,
     start_date,
     end_date,
     credit_school_holiday,
@@ -149,11 +150,15 @@ def calculate_monthly_credits(
 ):
     """Calculate qualifying lessons, lesson values, and credit per month."""
     cancellation_dates = highlighted_dates(start_date, end_date)
+    swim_days = (swim_day,) if second_swim_day is None else (
+        swim_day,
+        second_swim_day,
+    )
     monthly_results = []
     total_credit = 0
 
     for year, month in generate_months(start_date, end_date):
-        scheduled_dates = scheduled_lesson_dates(year, month, swim_day)
+        scheduled_dates = scheduled_lesson_dates(year, month, swim_days)
         eligible_dates = [
             day
             for day in scheduled_dates
@@ -202,12 +207,17 @@ def date_range_classes(day, previous_day, next_day, dates, class_name):
 def lesson_date_status(
     day,
     swim_day,
+    second_swim_day,
     cancellation_dates,
     credit_school_holiday,
     credit_centre_closed,
 ):
     """Return whether a scheduled lesson is missed or blocked by a closure."""
-    if day not in cancellation_dates or calendar.day_name[day.weekday()] != swim_day:
+    weekday = calendar.day_name[day.weekday()]
+    if day not in cancellation_dates or weekday not in {
+        swim_day,
+        second_swim_day,
+    }:
         return None
 
     if is_eligible_lesson_date(
@@ -215,7 +225,7 @@ def lesson_date_status(
         credit_school_holiday,
         credit_centre_closed,
     ):
-        return "missed"
+        return "missed-second" if weekday == second_swim_day else "missed"
     return "exception"
 
 
@@ -224,6 +234,7 @@ def render_calendar(
     month,
     cancellation_dates,
     swim_day,
+    second_swim_day,
     credit_school_holiday,
     credit_centre_closed,
     selected_dates,
@@ -232,7 +243,6 @@ def render_calendar(
     month_name = calendar.month_name[month]
     month_calendar = calendar.Calendar(firstweekday=0)
     weeks = month_calendar.monthdatescalendar(year, month)
-    visible_centre_closed_dates = CENTRE_CLOSED_DATES - cancellation_dates
 
     header_cells = "".join(
         f'<div class="calendar-weekday">{day}</div>'
@@ -266,32 +276,29 @@ def render_calendar(
             lesson_status = lesson_date_status(
                 day,
                 swim_day,
+                second_swim_day,
                 cancellation_dates,
                 credit_school_holiday,
                 credit_centre_closed,
             )
             for class_name, category_dates in DATE_CATEGORY_DATES.items():
-                if class_name == "centre-closed":
-                    day_classes += date_range_classes(
-                        day,
-                        previous_day,
-                        next_day,
-                        visible_centre_closed_dates,
-                        class_name,
-                    )
-                elif day in category_dates:
+                if day in category_dates:
                     day_classes += f" {class_name}"
 
             day_content = str(day.day)
             marker_classes = []
-            if day in CENTRE_CLOSED_DATES and day in cancellation_dates:
+            if day in CENTRE_CLOSED_DATES:
                 marker_classes.append("centre-closed-marker")
                 if lesson_status == "missed":
                     marker_classes.append("credited-lesson-marker")
+                elif lesson_status == "missed-second":
+                    marker_classes.append("credited-second-lesson-marker")
                 elif lesson_status == "exception":
                     marker_classes.append("lesson-exception-marker")
             elif lesson_status == "missed":
                 marker_classes.append("missed-lesson-marker")
+            elif lesson_status == "missed-second":
+                marker_classes.append("missed-second-lesson-marker")
             elif lesson_status == "exception":
                 marker_classes.append("lesson-exception-marker")
 
@@ -363,12 +370,6 @@ def render_calendar(
         .calendar-day.school-holiday {{
             color: #6b9fce;
         }}
-        .calendar-day.centre-closed {{
-            background: #7651a8;
-            color: white;
-            font-weight: 700;
-            border-radius: 0;
-        }}
         .centre-closed-marker {{
             display: inline-flex;
             align-items: center;
@@ -393,6 +394,18 @@ def render_calendar(
             color: white;
             box-sizing: border-box;
         }}
+        .missed-second-lesson-marker {{
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 1.3em;
+            min-height: 1.3em;
+            padding: 0.1em 0.3em;
+            border-radius: 5px;
+            background: #267a3e;
+            color: white;
+            box-sizing: border-box;
+        }}
         .lesson-exception-marker {{
             display: inline-flex;
             align-items: center;
@@ -404,16 +417,18 @@ def render_calendar(
             box-sizing: border-box;
         }}
         .credited-lesson-marker {{
-            outline: 1px solid #3f85c5;
+            outline: 3px solid #3f85c5;
             outline-offset: 1px;
         }}
-        .calendar-day.cancellation-start,
-        .calendar-day.centre-closed-start {{
+        .credited-second-lesson-marker {{
+            outline: 3px solid #267a3e;
+            outline-offset: 1px;
+        }}
+        .calendar-day.cancellation-start {{
             border-top-left-radius: 6px;
             border-bottom-left-radius: 6px;
         }}
-        .calendar-day.cancellation-end,
-        .calendar-day.centre-closed-end {{
+        .calendar-day.cancellation-end {{
             border-top-right-radius: 6px;
             border-bottom-right-radius: 6px;
         }}
@@ -443,17 +458,30 @@ with input_column:
             step=1,
         )
 
-        swim_day = st.selectbox(
-            "Swim Day",
+        swim_day_options = [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        ]
+        swim_day = st.selectbox("Swim Day", swim_day_options)
+        second_swim_day_option = st.selectbox(
+            "Second Swim Day (Optional)",
             [
-                "Monday",
-                "Tuesday",
-                "Wednesday",
-                "Thursday",
-                "Friday",
-                "Saturday",
-                "Sunday",
+                "None",
+                *[
+                    day
+                    for day in swim_day_options
+                    if day != swim_day
+                ],
             ],
+            key=f"second_swim_day_{swim_day}",
+        )
+        second_swim_day = (
+            None if second_swim_day_option == "None" else second_swim_day_option
         )
 
         cancellation_start = st.date_input(
@@ -487,6 +515,7 @@ date_range_valid = cancellation_end >= cancellation_start
 current_inputs = (
     monthly_fee,
     swim_day,
+    second_swim_day,
     cancellation_start,
     cancellation_end,
     credit_school_holiday,
@@ -540,6 +569,11 @@ with summary_column:
             first_metric.metric("Total Credit", "—")
             second_metric.metric("Total Lessons Missed", "—")
 
+        st.caption(
+            "Swim Days: "
+            f"{swim_day}"
+            f"{f' and {second_swim_day}' if second_swim_day else ''}"
+        )
         st.caption(
             "Credit School Holiday Lessons: "
             f"{'Yes' if credit_school_holiday else 'No'}"
@@ -634,6 +668,10 @@ st.markdown(
         background: #3f85c5;
         color: white;
     }
+    .key-second-missed-lesson {
+        background: #267a3e;
+        color: white;
+    }
     .key-lesson-exception {
         color: #d99032;
     }
@@ -653,7 +691,11 @@ st.markdown(
         </div>
         <div class="calendar-key-item">
             <span class="calendar-key-sample key-missed-lesson">1</span>
-            <span>Missed Lesson</span>
+            <span>First Swim Day Missed Lesson</span>
+        </div>
+        <div class="calendar-key-item">
+            <span class="calendar-key-sample key-second-missed-lesson">1</span>
+            <span>Second Swim Day Missed Lesson</span>
         </div>
         <div class="calendar-key-item">
             <span class="calendar-key-sample key-lesson-exception">1</span>
@@ -681,6 +723,7 @@ else:
                     month,
                     cancellation_dates,
                     swim_day,
+                    second_swim_day,
                     credit_school_holiday,
                     credit_centre_closed,
                     selected_calendar_dates,
