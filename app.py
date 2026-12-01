@@ -797,12 +797,10 @@ def render_calendar(
             box-sizing: border-box;
         }}
         .credited-lesson-marker {{
-            outline: 3px solid #3f85c5;
-            outline-offset: 1px;
+            box-shadow: 0 0 0 3px #3f85c5;
         }}
         .credited-second-lesson-marker {{
-            outline: 3px solid #267a3e;
-            outline-offset: 1px;
+            box-shadow: 0 0 0 3px #267a3e;
         }}
         .calendar-day.cancellation-start {{
             border-top-left-radius: 6px;
@@ -991,10 +989,10 @@ def render_calendar(
                             if day in SCHOOL_HOLIDAY_DATES
                             else "#303344"
                         )
-                        marker_outline = (
-                            "2px solid #293247"
+                        marker_shadow = (
+                            "0 0 0 3px #293247"
                             if day in selected_dates
-                            else "3px solid #267a3e"
+                            else "0 0 0 3px #267a3e"
                             if (
                                 day in public_holiday_dates
                                 or day in CENTRE_CLOSED_DATES
@@ -1003,13 +1001,13 @@ def render_calendar(
                                 "missed-second",
                                 "manual-included-second",
                             }
-                            else "3px solid #3f85c5"
+                            else "0 0 0 3px #3f85c5"
                             if (
                                 day in public_holiday_dates
                                 or day in CENTRE_CLOSED_DATES
                             )
                             and lesson_status in {"missed", "manual-included"}
-                            else "2px solid #d99032"
+                            else "0 0 0 3px #d99032"
                             if lesson_status in {"exception", "manual-excluded"}
                             else "none"
                         )
@@ -1100,8 +1098,7 @@ def render_calendar(
                                 background: {marker_background};
                                 color: {marker_color};
                                 box-sizing: border-box;
-                                outline: {marker_outline};
-                                outline-offset: 1px;
+                                box-shadow: {marker_shadow};
                             }}
                             """
                         )
