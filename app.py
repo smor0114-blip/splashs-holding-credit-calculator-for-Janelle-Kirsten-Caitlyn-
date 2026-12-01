@@ -797,10 +797,10 @@ def render_calendar(
             box-sizing: border-box;
         }}
         .credited-lesson-marker {{
-            box-shadow: 0 0 0 3px #3f85c5;
+            box-shadow: inset 0 0 0 4px #3f85c5;
         }}
         .credited-second-lesson-marker {{
-            box-shadow: 0 0 0 3px #267a3e;
+            box-shadow: inset 0 0 0 4px #267a3e;
         }}
         .calendar-day.cancellation-start {{
             border-top-left-radius: 6px;
@@ -990,9 +990,9 @@ def render_calendar(
                             else "#303344"
                         )
                         marker_shadow = (
-                            "0 0 0 3px #293247"
+                            "inset 0 0 0 4px #293247"
                             if day in selected_dates
-                            else "0 0 0 3px #267a3e"
+                            else "inset 0 0 0 4px #267a3e"
                             if (
                                 day in public_holiday_dates
                                 or day in CENTRE_CLOSED_DATES
@@ -1001,15 +1001,26 @@ def render_calendar(
                                 "missed-second",
                                 "manual-included-second",
                             }
-                            else "0 0 0 3px #3f85c5"
+                            else "inset 0 0 0 4px #3f85c5"
                             if (
                                 day in public_holiday_dates
                                 or day in CENTRE_CLOSED_DATES
                             )
                             and lesson_status in {"missed", "manual-included"}
-                            else "0 0 0 3px #d99032"
+                            else "inset 0 0 0 4px #d99032"
                             if lesson_status in {"exception", "manual-excluded"}
                             else "none"
+                        )
+                        marker_size = (
+                            "1.7em" if marker_shadow != "none" else "1.3em"
+                        )
+                        marker_padding = (
+                            "0.15em 0.4em"
+                            if marker_shadow != "none"
+                            else "0.1em 0.3em"
+                        )
+                        marker_font_size = (
+                            "0.95rem" if marker_shadow != "none" else "0.85rem"
                         )
                         left_radius = (
                             "6px"
@@ -1091,12 +1102,13 @@ def render_calendar(
                                 display: inline-flex;
                                 align-items: center;
                                 justify-content: center;
-                                min-width: 1.3em;
-                                min-height: 1.3em;
-                                padding: 0.1em 0.3em;
+                                min-width: {marker_size};
+                                min-height: {marker_size};
+                                padding: {marker_padding};
                                 border-radius: 5px;
                                 background: {marker_background};
                                 color: {marker_color};
+                                font-size: {marker_font_size};
                                 box-sizing: border-box;
                                 box-shadow: {marker_shadow};
                             }}
