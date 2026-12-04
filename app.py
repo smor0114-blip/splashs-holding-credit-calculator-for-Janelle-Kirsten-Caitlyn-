@@ -1,7 +1,7 @@
 import os
 import sys
 import calendar
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from html import escape as html_escape
 
@@ -18,6 +18,26 @@ def dates_from_month_ranges(month_ranges, year=2027):
         for first_day, last_day in ranges
         for day in range(first_day, last_day + 1)
     )
+
+
+def parse_date_text(value):
+    """Parse a date pasted as day/month/year or in ISO year-month-day form."""
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+
+    for date_format in ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(value, date_format).date()
+        except ValueError:
+            continue
+
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 CENTRE_CLOSED_DATES = dates_from_month_ranges(
@@ -92,6 +112,10 @@ MANUAL_CREDIT_EXCLUSIONS_KEY = "manual_credit_exclusions"
 MANUAL_CREDIT_INCLUSIONS_KEY = "manual_credit_inclusions"
 CUSTOM_CREDIT_KEY = "custom_credit_enabled"
 CUSTOM_CREDIT_CHANGED_KEY = "custom_credit_changed"
+CANCELLATION_START_TEXT_KEY = "cancellation_start_date_text"
+CANCELLATION_END_TEXT_KEY = "cancellation_end_date_text"
+CANCELLATION_START_PICKER_KEY = "cancellation_start_calendar"
+CANCELLATION_END_PICKER_KEY = "cancellation_end_calendar"
 
 
 # Allow the app to start Streamlit automatically when run with python.
@@ -279,28 +303,34 @@ def pdf_literal(value):
     return b"(" + encoded + b")"
 
 
-def create_monthly_breakdown_pdf(rows, summary_lines):
+def create_monthly_breakdown_pdf(rows, summary_lines, grand_total_lines=()):
     """Create a small paginated PDF report without external PDF dependencies."""
     page_width = 842
     page_height = 595
     row_height = 23
-    header_height = 24
-    rows_per_page = 15
+    header_height = 34
+    rows_per_page = 14
     headers = list(rows[0]) if rows else [
         "Month",
         "Qualifying Lessons",
         "Public Holiday Lessons Credited",
-        "Total Missed Lessons Credited",
+        "Missed Lessons Credited",
         "Lesson Value",
         "Monthly Credit",
     ]
     table_rows = list(rows)
     if table_rows:
-        total_row = {headers[0]: "TOTAL"}
+        total_row = {
+            headers[0]: (
+                "TOTAL PER STUDENT"
+                if "Monthly Credit per Student" in headers
+                else "TOTAL"
+            )
+        }
         for header in headers[1:]:
-            if header == "Lesson Value":
+            if header in {"Lesson Value", "Lesson Value per Student"}:
                 total_row[header] = "—"
-            elif header == "Monthly Credit":
+            elif header in {"Monthly Credit", "Monthly Credit per Student"}:
                 total = sum(
                     Decimal(str(row[header]).replace("$", "").replace(",", ""))
                     for row in table_rows
@@ -364,7 +394,36 @@ def create_monthly_breakdown_pdf(rows, summary_lines):
 
         x = table_x
         for header, column_width in zip(headers, column_widths):
-            draw_text(x + 6, header_bottom + 8, header, size=8, bold=True, color="1 1 1")
+            header_lines = {
+                "Missed Lessons Credited per Student": (
+                    "Missed Lessons Credited",
+                    "per Student",
+                ),
+                "Lesson Value per Student": ("Lesson Value", "per Student"),
+                "Monthly Credit per Student": (
+                    "Monthly Credit",
+                    "per Student",
+                ),
+            }.get(header, (header,))
+            if len(header_lines) == 1:
+                draw_text(
+                    x + 6,
+                    header_bottom + 13,
+                    header_lines[0],
+                    size=8,
+                    bold=True,
+                    color="1 1 1",
+                )
+            else:
+                for line_index, line in enumerate(header_lines):
+                    draw_text(
+                        x + 6,
+                        header_bottom + 21 - line_index * 12,
+                        line,
+                        size=8,
+                        bold=True,
+                        color="1 1 1",
+                    )
             x += column_width
 
         for row_index, row in enumerate(page_rows):
@@ -413,6 +472,16 @@ def create_monthly_breakdown_pdf(rows, summary_lines):
         for column_width in column_widths:
             x += column_width
             draw_line(x, table_top, x, table_bottom)
+
+        if grand_total_lines and page_index == page_count - 1:
+            for line_index, line in enumerate(grand_total_lines):
+                draw_text(
+                    table_x,
+                    table_bottom - 15 - line_index * 14,
+                    line,
+                    size=10 if line_index == len(grand_total_lines) - 1 else 9,
+                    bold=line_index == len(grand_total_lines) - 1,
+                )
 
         draw_text(
             page_width - 74,
@@ -573,6 +642,20 @@ def update_credit_setting_default(category):
     settings = st.session_state[CREDIT_SETTINGS_DEFAULTS_KEY]
     widget_key = CREDIT_SETTING_WIDGET_KEYS[category]
     settings[category] = bool(st.session_state[widget_key])
+
+
+def update_calendar_date_from_text(text_key, picker_key):
+    date_value = parse_date_text(st.session_state[text_key])
+    st.session_state[picker_key] = date_value
+    if date_value is not None:
+        st.session_state[text_key] = date_value.strftime("%d/%m/%Y")
+
+
+def update_date_text_from_calendar(text_key, picker_key):
+    date_value = st.session_state[picker_key]
+    st.session_state[text_key] = (
+        date_value.strftime("%d/%m/%Y") if date_value is not None else ""
+    )
 
 
 def clear_custom_credit_overrides():
@@ -1182,6 +1265,17 @@ if MANUAL_CREDIT_INCLUSIONS_KEY not in st.session_state:
     st.session_state[MANUAL_CREDIT_INCLUSIONS_KEY] = {}
 if CUSTOM_CREDIT_KEY not in st.session_state:
     st.session_state[CUSTOM_CREDIT_KEY] = False
+today_text = date.today().strftime("%d/%m/%Y")
+st.session_state.setdefault(CANCELLATION_START_TEXT_KEY, today_text)
+st.session_state.setdefault(CANCELLATION_END_TEXT_KEY, today_text)
+st.session_state.setdefault(
+    CANCELLATION_START_PICKER_KEY,
+    parse_date_text(st.session_state[CANCELLATION_START_TEXT_KEY]),
+)
+st.session_state.setdefault(
+    CANCELLATION_END_PICKER_KEY,
+    parse_date_text(st.session_state[CANCELLATION_END_TEXT_KEY]),
+)
 
 input_column, calendar_column = st.columns([0.8, 1.2], gap="large")
 calendar_slot = calendar_column.container()
@@ -1190,13 +1284,27 @@ breakdown_slot = calendar_column.container()
 with input_column:
     with st.container(border=True, gap="xsmall"):
         st.subheader("Calculator Inputs")
+        monthly_fee_label = (
+            "Monthly Fee per Student ($)"
+            if st.session_state.get("number_of_students", 1) > 1
+            else "Monthly Fee ($)"
+        )
         monthly_fee = st.number_input(
-            "Monthly Fee ($)",
+            monthly_fee_label,
             min_value=0.0,
             value=109.40,
             step=0.01,
             format="%.2f",
+            key="monthly_fee",
         )
+        number_of_students = st.number_input(
+            "Number of Students",
+            min_value=1,
+            value=1,
+            step=1,
+            key="number_of_students",
+        )
+        multiple_students = number_of_students > 1
 
         swim_day_options = [
             "Monday",
@@ -1224,15 +1332,79 @@ with input_column:
             None if second_swim_day_option == "None" else second_swim_day_option
         )
 
-        cancellation_start = st.date_input(
-            "Cancellation Start Date",
-            value=date.today(),
+        start_date_column, start_picker_column = st.columns(
+            [0.84, 0.16],
+            gap="small",
+            vertical_alignment="bottom",
         )
+        with start_date_column:
+            cancellation_start_text = st.text_input(
+                "Cancellation Start Date",
+                key=CANCELLATION_START_TEXT_KEY,
+                placeholder="DD/MM/YYYY",
+                on_change=update_calendar_date_from_text,
+                args=(
+                    CANCELLATION_START_TEXT_KEY,
+                    CANCELLATION_START_PICKER_KEY,
+                ),
+            )
+        with start_picker_column:
+            with st.popover(
+                "Pick",
+                type="tertiary",
+                icon=":material/calendar_month:",
+                help="Choose the start date from a calendar.",
+                width="stretch",
+                key="cancellation_start_calendar_popover",
+            ):
+                st.date_input(
+                    "Choose start date",
+                    key=CANCELLATION_START_PICKER_KEY,
+                    format="DD/MM/YYYY",
+                    on_change=update_date_text_from_calendar,
+                    args=(
+                        CANCELLATION_START_TEXT_KEY,
+                        CANCELLATION_START_PICKER_KEY,
+                    ),
+                )
+        cancellation_start = parse_date_text(cancellation_start_text)
 
-        cancellation_end = st.date_input(
-            "Cancellation End Date",
-            value=date.today(),
+        end_date_column, end_picker_column = st.columns(
+            [0.84, 0.16],
+            gap="small",
+            vertical_alignment="bottom",
         )
+        with end_date_column:
+            cancellation_end_text = st.text_input(
+                "Cancellation End Date",
+                key=CANCELLATION_END_TEXT_KEY,
+                placeholder="DD/MM/YYYY",
+                on_change=update_calendar_date_from_text,
+                args=(
+                    CANCELLATION_END_TEXT_KEY,
+                    CANCELLATION_END_PICKER_KEY,
+                ),
+            )
+        with end_picker_column:
+            with st.popover(
+                "Pick",
+                type="tertiary",
+                icon=":material/calendar_month:",
+                help="Choose the end date from a calendar.",
+                width="stretch",
+                key="cancellation_end_calendar_popover",
+            ):
+                st.date_input(
+                    "Choose end date",
+                    key=CANCELLATION_END_PICKER_KEY,
+                    format="DD/MM/YYYY",
+                    on_change=update_date_text_from_calendar,
+                    args=(
+                        CANCELLATION_END_TEXT_KEY,
+                        CANCELLATION_END_PICKER_KEY,
+                    ),
+                )
+        cancellation_end = parse_date_text(cancellation_end_text)
 
         st.checkbox(
             "Credit School Holidays",
@@ -1266,6 +1438,7 @@ with input_column:
             value=None,
             min_value=date(2027, 1, 1),
             max_value=date(2027, 12, 31),
+            format="DD/MM/YYYY",
             help="Choose the 2027 Friday before the AFL Grand Final.",
         )
 
@@ -1304,9 +1477,14 @@ if afl_public_holiday_date is not None and afl_public_holiday_date_valid:
     )
 public_holiday_dates = frozenset(public_holiday_names)
 
-date_range_valid = cancellation_end >= cancellation_start
+date_range_valid = (
+    cancellation_start is not None
+    and cancellation_end is not None
+    and cancellation_end >= cancellation_start
+)
 current_inputs = (
     monthly_fee,
+    number_of_students,
     swim_day,
     second_swim_day,
     cancellation_start,
@@ -1325,7 +1503,7 @@ if (
     and afl_public_holiday_date_valid
 ):
     calculated_monthly_results, calculated_total_credit = calculate_monthly_credits(
-        monthly_fee,
+        monthly_fee * number_of_students,
         swim_day,
         second_swim_day,
         cancellation_start,
@@ -1362,12 +1540,32 @@ total_missed_lessons = sum(
     result["Missed Lessons"] for result in monthly_results
 )
 selected_calendar_dates = set()
+if number_of_students == 2:
+    total_credit_help = "Total credit shown is for both students."
+elif multiple_students:
+    total_credit_help = (
+        f"Total credit shown is for all {number_of_students} students."
+    )
+else:
+    total_credit_help = "Total credit shown is for this student."
 
 with summary_slot:
     with st.container(border=True):
         st.subheader("Credit Summary")
 
-        if not date_range_valid:
+        if cancellation_start is None:
+            st.error(
+                "Enter a valid Cancellation Start Date in DD/MM/YYYY format."
+            )
+        if cancellation_end is None:
+            st.error(
+                "Enter a valid Cancellation End Date in DD/MM/YYYY format."
+            )
+        if (
+            cancellation_start is not None
+            and cancellation_end is not None
+            and cancellation_end < cancellation_start
+        ):
             st.error(
                 "The Cancellation End Date cannot be before the Cancellation Start Date."
             )
@@ -1378,21 +1576,43 @@ with summary_slot:
 
         if has_calculated and date_range_valid:
             first_metric, second_metric = st.columns(2)
-            first_metric.metric("Total Credit", f"${total_credit:.2f}")
+            first_metric.metric(
+                "Total Credit",
+                f"${total_credit:.2f}",
+                help=total_credit_help,
+            )
             second_metric.metric(
-                "Total Missed Lessons Credited",
-                total_missed_lessons,
+                "Missed Lessons Credited",
+                (
+                    f"{total_missed_lessons} per student"
+                    if multiple_students
+                    else total_missed_lessons
+                ),
             )
         else:
             first_metric, second_metric = st.columns(2)
-            first_metric.metric("Total Credit", "—")
-            second_metric.metric("Total Missed Lessons Credited", "—")
+            first_metric.metric(
+                "Total Credit",
+                "—",
+                help=total_credit_help,
+            )
+            second_metric.metric(
+                "Missed Lessons Credited",
+                "— per student" if multiple_students else "—",
+            )
 
         st.caption(
             "Swim Days: "
             f"{swim_day}"
             f"{f' and {second_swim_day}' if second_swim_day else ''}"
         )
+        if multiple_students:
+            st.caption(
+                f"Students: {number_of_students} "
+                f"(monthly fee per student: ${monthly_fee:.2f})"
+            )
+        else:
+            st.caption(f"Student: 1 (monthly fee: ${monthly_fee:.2f})")
         st.caption(
             "Credit School Holidays: "
             f"{'Yes' if credit_school_holiday else 'No'}"
@@ -1420,24 +1640,67 @@ with breakdown_slot:
         st.subheader("Detailed Monthly Breakdown")
 
     if has_calculated and date_range_valid:
+        missed_lessons_header = (
+            "Missed Lessons Credited per Student"
+            if multiple_students
+            else "Missed Lessons Credited"
+        )
+        lesson_value_header = (
+            "Lesson Value per Student" if multiple_students else "Lesson Value"
+        )
+        monthly_credit_header = (
+            "Monthly Credit per Student"
+            if multiple_students
+            else "Monthly Credit"
+        )
         displayed_results = [
             {
                 "Month": result["Month"],
                 "Qualifying Lessons": result["Qualifying Lessons"],
                 "Public Holiday Lessons Credited": result["Public Holiday Lessons"],
-                "Total Missed Lessons Credited": result["Missed Lessons"],
-                "Lesson Value": f"${result['Lesson Value']:.2f}",
-                "Monthly Credit": f"${result['Monthly Credit']:.2f}",
+                missed_lessons_header: result["Missed Lessons"],
+                lesson_value_header: (
+                    f"${result['Lesson Value'] / number_of_students:.2f}"
+                ),
+                monthly_credit_header: (
+                    f"${result['Monthly Credit'] / number_of_students:.2f}"
+                ),
             }
             for result in monthly_results
         ]
+        pdf_results = [
+            {
+                "Month": result["Month"],
+                "Qualifying Lessons": result["Qualifying Lessons"],
+                "Public Holiday Lessons Credited": result["Public Holiday Lessons"],
+                missed_lessons_header: result["Missed Lessons"],
+                lesson_value_header: (
+                    f"${result['Lesson Value'] / number_of_students:.2f}"
+                ),
+                monthly_credit_header: (
+                    f"${result['Monthly Credit'] / number_of_students:.2f}"
+                ),
+            }
+            for result in monthly_results
+        ]
+        pdf_total = sum(
+            Decimal(row[monthly_credit_header].replace("$", ""))
+            for row in pdf_results
+        )
+        grand_total = pdf_total * number_of_students
         swim_days_text = (
             f"{swim_day}"
             f"{f' and {second_swim_day}' if second_swim_day else ''}"
         )
+        fee_summary = (
+            f"Monthly fee per student: ${monthly_fee:.2f} | "
+            f"Students: {number_of_students}"
+            if multiple_students
+            else f"Monthly fee: ${monthly_fee:.2f} | Student: 1"
+        )
         report_summary_lines = [
             f"Cancellation period: {cancellation_start} to {cancellation_end}",
-            f"Monthly fee: ${monthly_fee:.2f} | Swim days: {swim_days_text}",
+            f"{fee_summary} | Swim days: {swim_days_text}",
             f"Credit School Holidays: {'Yes' if credit_school_holiday else 'No'}",
             f"Credit Centre Closed Days: {'Yes' if credit_centre_closed else 'No'}",
             (
@@ -1449,13 +1712,23 @@ with breakdown_slot:
             report_summary_lines.append(
                 f"Friday before AFL Grand Final: {afl_public_holiday_date}"
             )
-        report_summary_lines.append(
-            f"Total credit: ${total_credit:.2f} | "
-            f"Total missed lessons credited: {total_missed_lessons}"
-        )
+        if multiple_students:
+            report_summary_lines.append(
+                "Monthly credit amounts and lesson counts below are per student."
+            )
+            grand_total_lines = (
+                f"Total per student: ${pdf_total:.2f}",
+                (
+                    f"Grand total: ${pdf_total:.2f} x "
+                    f"{number_of_students} students = ${grand_total:.2f}"
+                ),
+            )
+        else:
+            grand_total_lines = (f"Grand total: ${grand_total:.2f}",)
         pdf_data = create_monthly_breakdown_pdf(
-            displayed_results,
+            pdf_results,
             report_summary_lines,
+            grand_total_lines,
         )
         with pdf_download_column:
             st.download_button(
@@ -1492,7 +1765,7 @@ with breakdown_slot:
                     selected_calendar_dates = set(
                         selected_result["Scheduled Lesson Dates"]
                     )
-                elif column_name == "Total Missed Lessons Credited":
+                elif column_name == missed_lessons_header:
                     selected_calendar_dates = set(
                         selected_result["Missed Lesson Dates"]
                     )
